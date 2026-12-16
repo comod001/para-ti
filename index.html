@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>te amo</title>
+<style>
+  @font-face{font-family:"Letra";src:url("Cormorant.ttf") format("truetype");font-weight:300 700;font-display:block}
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;touch-action:none;-webkit-user-select:none;user-select:none}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #hud{position:fixed;z-index:2;left:calc(22px + env(safe-area-inset-left));top:calc(22px + env(safe-area-inset-top));
+    font-family:-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:#fff;pointer-events:none;opacity:0;transition:opacity 1.2s}
+  #hud.ver{opacity:1}
+  #hud .et{font-size:10px;letter-spacing:.14em;color:rgba(255,255,255,.45);text-transform:lowercase;margin-bottom:2px}
+  #hud .num{font-size:22px;font-weight:600;letter-spacing:.01em;font-variant-numeric:tabular-nums}
+  #hud .num small{font-size:11px;font-weight:400;color:rgba(255,255,255,.35);margin-left:6px}
+  #hud .bloque+.bloque{margin-top:12px}
+  #pista{position:fixed;z-index:2;left:0;right:0;bottom:calc(4vh + env(safe-area-inset-bottom));text-align:center;
+    font:11px/1 -apple-system,"Segoe UI",Roboto,Arial,sans-serif;letter-spacing:.22em;color:rgba(255,255,255,.32);
+    opacity:0;transition:opacity 2s ease;pointer-events:none}
+  #pista.ver{opacity:1}
+</style>
+<script type="importmap">{"imports":{"three":"./three.module.min.js","three/addons/":"./jsm/"}}</script>
+</head>
+<body>
+<div id="hud">
+  <div class="bloque"><div class="et">te amo</div><div class="num"><span id="cuenta">0</span><small id="total"></small></div></div>
+  <div class="bloque"><div class="et">para</div><div class="num">ti</div></div>
+</div>
+<div id="pista">gírala · acércate</div>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+await document.fonts.load('500 64px "Letra"').catch(() => {});
+
+const Q = new URLSearchParams(location.search);
+const modoVideo = Q.has('video');
+const movil = Math.min(innerWidth, innerHeight) < 700;
+
+// ---------- azar con semilla ----------
+let semilla = 240926;
+const azar = () => ((semilla = (semilla * 1664525 + 1013904223) >>> 0) / 4294967296);
+
+// ---------- textura "te amo" ----------
+function texturaTexto(txt) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = '500 104px "Letra", "Cormorant Garamond", Georgia, serif';
+  g.fillText(txt, 256, 70);
+  const t = new THREE.CanvasTexture(c);
+  t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = true;
+  return t;
+}
+const texTeAmo = texturaTexto('te amo');
+
+// ---------- escena ----------
+const render = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+const PR = Math.min(devicePixelRatio, movil ? 2 : 1.75);
+render.setPixelRatio(PR);
+render.setSize(innerWidth, innerHeight);
+render.setClearColor(0x000000, 1);
+document.body.appendChild(render.domElement);
+const escena = new THREE.Scene();
+const camara = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.01, 60);
+
+const composer = new EffectComposer(render);
+composer.addPass(new RenderPass(escena, camara));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.45, 0.28);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+// ---------- geometría ----------
+const NP = 46;
+// perfil de cada pétalo: ángulo desde la vertical que cambia a lo largo (curva en S)
+const PERF = [], NS = 64;
+for (let i = 0; i < NP; i++) {
+  const t = i / (NP - 1), k = Math.pow(t, 1.15);
+  const A = 0.45 + (1.15 - 0.45) * k, B = -1.0 + (-3.0 + 1.0) * k, C = 0.15 + (3.1 - 0.15) * k;
+  const L = 0.30 + 0.52 * t;
+  const r = new Float32Array(NS + 1), y = new Float32Array(NS + 1);
+  for (let j = 1; j <= NS; j++) {
+    const v = (j - 0.5) / NS, th = A + B * v + C * v * v;
+    r[j] = r[j - 1] + Math.sin(th) * L / NS; y[j] = y[j - 1] + Math.cos(th) * L / NS;
+  }
+  PERF.push({ r, y });
+}
+function petalo(i, u, v) {
+  const t = i / (NP - 1);
+  const theta = i * 2.39996;
+  const P = PERF[i], f = Math.min(NS - 1e-6, Math.max(0, v * NS)), j = Math.floor(f), a = f - j;
+  let r = P.r[j] + (P.r[j + 1] - P.r[j]) * a, y = P.y[j] + (P.y[j + 1] - P.y[j]) * a;
+  const rb = 0.015 + 0.05 * t;
+  const w = 2.3 - 0.5 * t;                           // abertura (rad)
+  const s = Math.pow(Math.sin(Math.PI * (0.1 + 0.8 * v)), 0.5);
+  const phi = theta + u * w * 0.5 * s;
+  r += rb - 0.04 * (1 - u * u) * v * (0.3 + t);      // centro del pétalo hundido = copa
+  r += 0.02 * Math.sin(u * 6.0 + i * 1.7) * v * v * t; // ondulado
+  y += -0.10 * t + 0.03 * u * u * v * t + 0.015 * Math.sin(u * 5.0 + i) * v * v * t;
+  return new THREE.Vector3(r * Math.cos(phi), y, r * Math.sin(phi));
+}
+function marco(f, a, b, e = 1e-3) {
+  const p = f(a, b);
+  const du = f(a + e, b).sub(f(a - e, b));
+  const dv = f(a, b + e).sub(f(a, b - e));
+  const n = new THREE.Vector3().crossVectors(du, dv);
+  const area = n.length() / (4 * e * e);
+  return { p, x: du.normalize(), n: n.normalize(), area, arriba: dv.normalize() };
+}
+
+const etiquetas = []; // {p, x, n, ancho, color, arriba, tipo}
+function agrega(p, x, n, ancho, color, arriba, tipo) {
+  etiquetas.push({ p: p.clone().add(n.clone().multiplyScalar(0.004 * (azar() < 0.5 ? 1 : -1))), x, n, ancho, color, arriba, tipo });
+}
+const laminas = []; // superficies translúcidas
+
+// pétalos
+for (let i = 0; i < NP; i++) laminas.push({ f: (u, v) => petalo(i, u, v), color: new THREE.Color('#ff5c93'), nu: 24, nv: 22, v0: 0.02, v1: 1 });
+const NPET = movil ? 17000 : 20000;
+{
+  const cand = []; let total = 0;
+  for (let k = 0; k < 90000; k++) {
+    const i = Math.floor(azar() * NP);
+    let u = azar() * 2 - 1, v = 0.03 + azar() * 0.97;
+    if (azar() < 0.22) { if (azar() < 0.5) v = 0.9 + azar() * 0.1; else u = (azar() < 0.5 ? -1 : 1) * (0.88 + azar() * 0.12); } // orillas más pobladas
+    const m = marco((a, b) => petalo(i, a, b), u, v);
+    total += m.area; cand.push({ i, u, v, m, acum: total });
+  }
+  for (let k = 0; k < NPET; k++) {
+    const q = azar() * total;
+    let lo = 0, hi = cand.length - 1;
+    while (lo < hi) { const md = (lo + hi) >> 1; if (cand[md].acum < q) lo = md + 1; else hi = md; }
+    const { i, v, m } = cand[lo];
+    const t = i / (NP - 1);
+    const c = new THREE.Color().setHSL(0.945 + 0.03 * azar(), 0.72 + 0.18 * azar(), 0.30 + 0.30 * Math.pow(v, 1.5) + 0.06 * azar() - 0.06 * (1 - t));
+    agrega(m.p, m.x, m.n, 0.05 + 0.022 * azar(), c, m.arriba, 0);
+  }
+}
+// centro: polen dorado
+for (let k = 0; k < 160; k++) {
+  const a = azar() * Math.PI * 2, r = Math.sqrt(azar()) * 0.06;
+  const p = new THREE.Vector3(Math.cos(a) * r, 0.05 + 0.05 * azar(), Math.sin(a) * r);
+  const n = new THREE.Vector3(azar() - 0.5, 1, azar() - 0.5).normalize();
+  const x = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
+  agrega(p, x, n, 0.025 + 0.01 * azar(), new THREE.Color().setHSL(0.10 + 0.03 * azar(), 0.7, 0.38 + 0.1 * azar()), null, 2);
+}
+
+// tallo
+const LT = 2.25;
+const tallo = y => new THREE.Vector3(0.05 * Math.sin(y * 2.0), y, 0.035 * Math.sin(y * 1.3 + 0.4));
+const verde = () => new THREE.Color().setHSL(0.42 + 0.04 * azar(), 0.55 + 0.2 * azar(), 0.36 + 0.14 * azar());
+for (let k = 0; k < (movil ? 1300 : 1600); k++) {
+  const y = -0.05 - azar() * LT;
+  const c = tallo(y);
+  const dir = tallo(y - 0.01).sub(tallo(y + 0.01)).normalize();
+  const a = azar() * Math.PI * 2;
+  const rad = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+  const n = rad.clone().sub(dir.clone().multiplyScalar(rad.dot(dir))).normalize();
+  const tg = new THREE.Vector3().crossVectors(dir, n);
+  // la mayoría a lo largo del tallo, algunas atravesadas
+  const x = azar() < 0.75 ? dir : tg;
+  agrega(c.add(n.clone().multiplyScalar(0.032)), x, n, 0.045 + 0.02 * azar(), verde(), null, 1);
+}
+// hojas
+function hoja(base, ang, inclina, largo, anchoH) {
+  const dir = new THREE.Vector3(Math.cos(ang), inclina, Math.sin(ang)).normalize();
+  const lado = new THREE.Vector3(-Math.sin(ang), 0, Math.cos(ang));
+  const arriba = new THREE.Vector3().crossVectors(lado, dir).normalize();
+  return (u, v) => {
+    const w = anchoH * Math.sin(Math.PI * Math.pow(v, 0.75));
+    return base.clone()
+      .add(dir.clone().multiplyScalar(largo * v))
+      .add(lado.clone().multiplyScalar(u * w))
+      .add(arriba.clone().multiplyScalar(0.16 * v * v - 0.22 * u * u * w));
+  };
+}
+const hojas = [[-1.05, 0.4, 0.45, 0.62, 0.2], [-1.55, Math.PI + 0.6, 0.3, 0.7, 0.22]];
+for (const [y, ang, inc, largo, ah] of hojas) {
+  const f = hoja(tallo(y), ang, inc, largo, ah);
+  laminas.push({ f, color: new THREE.Color('#3dffb0'), nu: 12, nv: 16, v0: 0, v1: 1 });
+  for (let k = 0; k < (movil ? 650 : 800); k++) {
+    const u = azar() * 2 - 1, v = azar();
+    const m = marco((a, b) => f(a, b), u * 0.97, v * 0.98 + 0.01);
+    const x = azar() < 0.6 ? f(0, Math.min(1, v + 0.02)).sub(f(0, Math.max(0, v - 0.02))).normalize() : m.x;
+    agrega(m.p, x, m.n, 0.04 + 0.015 * azar(), verde(), null, 1);
+  }
+}
+// sépalos
+for (let s = 0; s < 5; s++) {
+  const ang = s * Math.PI * 2 / 5 + 0.3;
+  const f = hoja(new THREE.Vector3(0, -0.05, 0), ang, -0.75, 0.36, 0.07);
+  laminas.push({ f, color: new THREE.Color('#3dffb0'), nu: 6, nv: 8, v0: 0, v1: 1 });
+  for (let k = 0; k < 70; k++) {
+    const u = azar() * 2 - 1, v = azar() * 0.95 + 0.02;
+    const m = marco((a, b) => f(a, b), u, v);
+    const x = f(0, v + 0.02).sub(f(0, v - 0.02)).normalize();
+    agrega(m.p, x, m.n, 0.035, verde(), null, 1);
+  }
+}
+
+// ---------- láminas translúcidas (cuerpo de vidrio) ----------
+function malla(f, nu, nv, v0, v1) {
+  const pos = [], idx = [];
+  for (let j = 0; j <= nv; j++) for (let k = 0; k <= nu; k++) {
+    const q = f(-1 + 2 * k / nu, v0 + (v1 - v0) * j / nv); pos.push(q.x, q.y, q.z);
+  }
+  for (let j = 0; j < nv; j++) for (let k = 0; k < nu; k++) {
+    const a = j * (nu + 1) + k, b = a + 1, c = a + nu + 1, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+const matLaminas = [];
+for (const L of laminas) {
+  const m = new THREE.ShaderMaterial({
+    uniforms: { uCol: { value: L.color }, uA: { value: 0 } },
+    vertexShader: `varying vec3 vN; varying vec3 vV; varying float vD;
+      void main(){ vec4 mv = modelViewMatrix*vec4(position,1.0); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz);
+        float zc = -(viewMatrix*vec4(0.0,0.2,0.0,1.0)).z; vD = mix(1.0, 0.15, smoothstep(0.0, 0.5, -mv.z - zc));
+        gl_Position = projectionMatrix*mv; }`,
+    fragmentShader: `uniform vec3 uCol; uniform float uA; varying vec3 vN; varying vec3 vV; varying float vD;
+      void main(){ float f = 1.0-abs(dot(normalize(vN), normalize(vV))); float a = (0.012 + 0.10*pow(f,3.0))*uA*vD; gl_FragColor = vec4(uCol*a, 1.0); }`,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+  });
+  matLaminas.push(m);
+  escena.add(new THREE.Mesh(malla(L.f, L.nu, L.nv, L.v0, L.v1), m));
+}
+{
+  const pts = []; for (let k = 0; k <= 30; k++) pts.push(tallo(-0.02 - LT * k / 30));
+  const m = matLaminas[matLaminas.length - 1].clone(); m.uniforms = { uCol: { value: new THREE.Color('#3dffb0') }, uA: { value: 0 } };
+  matLaminas.push(m);
+  escena.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 60, 0.03, 10), m));
+}
+
+// ---------- textos instanciados ----------
+const VUELO = 1.7;
+const vert = `
+  attribute vec3 aInicio; attribute float aRetraso; attribute vec3 aColor;
+  uniform float uT; uniform vec3 uCentro;
+  varying vec2 vUv; varying vec3 vCol; varying float vA;
+  void main(){
+    float p = clamp((uT - aRetraso) / ${VUELO.toFixed(2)}, 0.0, 1.0);
+    float e = 1.0 - pow(1.0 - p, 3.0);
+    vec3 centro = (instanceMatrix * vec4(0.0,0.0,0.0,1.0)).xyz;
+    vec3 fin = (instanceMatrix * vec4(position,1.0)).xyz;
+    float ancho = length(instanceMatrix[0].xyz);
+    // en vuelo: de frente a la cámara, estirado en horizontal (estela)
+    vec3 der = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+    vec3 arr = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+    float estira = 1.0 + 9.0 * pow(1.0 - p, 2.0);
+    vec3 c = mix(aInicio, centro, e);
+    vec3 cartel = c + der * position.x * ancho * estira + arr * position.y * ancho;
+    float forma = smoothstep(0.55, 1.0, p);
+    vec3 pos = mix(cartel, fin, forma);
+    vUv = uv; vCol = aColor;
+    vA = (uT < aRetraso) ? 0.0 : mix(0.55, 1.0, p);
+    // lo que queda detrás del centro de la flor se apaga (profundidad)
+    float zc = -(viewMatrix * vec4(uCentro, 1.0)).z, zp = -(viewMatrix * vec4(pos, 1.0)).z;
+    vA *= mix(1.0, 0.16, smoothstep(0.0, 0.5, zp - zc) * forma);
+    gl_Position = projectionMatrix * viewMatrix * vec4(pos, 1.0);
+  }`;
+const frag = `
+  uniform sampler2D uTex; uniform float uBrillo;
+  varying vec2 vUv; varying vec3 vCol; varying float vA;
+  void main(){
+    float a = texture2D(uTex, vUv).a;
+    if (a < 0.02 || vA <= 0.0) discard;
+    gl_FragColor = vec4(vCol * a * vA * uBrillo, 1.0);
+  }`;
+const matTexto = new THREE.ShaderMaterial({
+  uniforms: { uT: { value: 0 }, uTex: { value: texTeAmo }, uBrillo: { value: 1.0 }, uCentro: { value: new THREE.Vector3(0, 0.2, 0) } },
+  vertexShader: vert, fragmentShader: frag,
+  transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+});
+const N = etiquetas.length;
+const geoT = new THREE.PlaneGeometry(1, 0.25);
+const im = new THREE.InstancedMesh(geoT, matTexto, N);
+const ini = new Float32Array(N * 3), ret = new Float32Array(N), col = new Float32Array(N * 3);
+{
+  const M = new THREE.Matrix4(), B = new THREE.Matrix4(), S = new THREE.Vector3();
+  etiquetas.forEach((e, k) => {
+    const z = e.n.clone(), x = e.x.clone().sub(z.clone().multiplyScalar(e.x.dot(z))).normalize();
+    const y = new THREE.Vector3().crossVectors(z, x);
+    const deCabeza = e.arriba ? y.dot(e.arriba) < 0 : x.y < -0.2;
+    if (deCabeza) { x.negate(); y.negate(); }
+    B.makeBasis(x, y, z); S.set(e.ancho, e.ancho, e.ancho);
+    M.compose(e.p, new THREE.Quaternion().setFromRotationMatrix(B), S);
+    im.setMatrixAt(k, M);
+    // de dónde viene: de los lados, en franjas horizontales
+    const lado = azar() < 0.5 ? -1 : 1;
+    ini.set([e.p.x + lado * (2.5 + azar() * 6), e.p.y + (azar() - 0.5) * 0.5, e.p.z + (azar() - 0.5) * 2.5], k * 3);
+    // orden: tallo primero, luego la flor de adentro hacia afuera
+    const rr = Math.hypot(e.p.x, e.p.z);
+    if (e.tipo === 1) ret[k] = 0.3 + (1 - (e.p.y + LT) / LT) * 1.2 + azar() * 2.6;
+    else if (e.tipo === 2) ret[k] = 1.0 + azar() * 1.5;
+    else ret[k] = 0.6 + rr * 3.2 + Math.pow(azar(), 1.6) * 3.4;
+    col.set([e.color.r, e.color.g, e.color.b], k * 3);
+  });
+}
+geoT.setAttribute('aInicio', new THREE.InstancedBufferAttribute(ini, 3));
+geoT.setAttribute('aRetraso', new THREE.InstancedBufferAttribute(ret, 1));
+geoT.setAttribute('aColor', new THREE.InstancedBufferAttribute(col, 3));
+im.frustumCulled = false;
+escena.add(im);
+const llegadas = Float32Array.from(ret).map(r => r + VUELO).sort();
+const FIN_ARMADO = llegadas[llegadas.length - 1];
+
+// ---------- "te amo" que pasan volando alrededor (se van al terminar) ----------
+const NV = movil ? 260 : 360;
+const geoV = new THREE.PlaneGeometry(1, 0.25);
+const matV = new THREE.ShaderMaterial({
+  uniforms: { uT: { value: 0 }, uTex: { value: texTeAmo }, uA: { value: 1 } },
+  vertexShader: `attribute vec4 aDatos; attribute vec3 aColor; uniform float uT;
+    varying vec2 vUv; varying vec3 vCol; varying float vF;
+    void main(){
+      // aDatos: y, z, velocidad, fase
+      float x = mod(aDatos.w + uT * aDatos.z, 16.0) - 8.0;
+      vec3 c = vec3(x, aDatos.x, aDatos.y);
+      vec3 der = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+      vec3 arr = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+      float s = 0.09 + 0.06 * fract(aDatos.w * 7.13);
+      vec3 pos = c + der * position.x * s * (1.0 + 2.5 * abs(aDatos.z) / 3.0) + arr * position.y * s;
+      vUv = uv; vCol = aColor; vF = 1.0 - smoothstep(5.0, 8.0, abs(x));
+      gl_Position = projectionMatrix * viewMatrix * vec4(pos, 1.0);
+    }`,
+  fragmentShader: `uniform sampler2D uTex; uniform float uA; varying vec2 vUv; varying vec3 vCol; varying float vF;
+    void main(){ float a = texture2D(uTex, vUv).a * vF * uA; if (a < 0.01) discard; gl_FragColor = vec4(vCol * a * 0.8, 1.0); }`,
+  transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+});
+const imV = new THREE.InstancedMesh(geoV, matV, NV);
+{
+  const d = new Float32Array(NV * 4), c = new Float32Array(NV * 3);
+  for (let k = 0; k < NV; k++) {
+    const sent = azar() < 0.5 ? -1 : 1;
+    d.set([-2.4 + azar() * 3.4, -2.2 + azar() * 3.6, sent * (0.6 + azar() * 2.4), azar() * 16], k * 4);
+    const cc = azar() < 0.22 ? verde() : new THREE.Color().setHSL(0.94 + 0.03 * azar(), 0.85, 0.6 + 0.15 * azar());
+    c.set([cc.r, cc.g, cc.b], k * 3);
+  }
+  geoV.setAttribute('aDatos', new THREE.InstancedBufferAttribute(d, 4));
+  geoV.setAttribute('aColor', new THREE.InstancedBufferAttribute(c, 3));
+}
+imV.frustumCulled = false; escena.add(imV);
+
+// polvo de estrellas
+{
+  const n = 260, p = new Float32Array(n * 3);
+  for (let k = 0; k < n; k++) { const a = azar() * Math.PI * 2, r = 5 + azar() * 10; p.set([Math.cos(a) * r, (azar() - 0.5) * 14, Math.sin(a) * r], k * 3); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  escena.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 1.4, sizeAttenuation: false, transparent: true, opacity: 0.35, depthWrite: false })));
+}
+
+// ---------- HUD ----------
+const hud = document.getElementById('hud'), cuentaEl = document.getElementById('cuenta');
+document.getElementById('total').textContent = '/ ' + N.toLocaleString('en-US');
+const pista = document.getElementById('pista');
+setTimeout(() => hud.classList.add('ver'), modoVideo ? 0 : 300);
+if (modoVideo) hud.classList.add('ver');
+
+// ---------- cámara: recorrido automático + gestos ----------
+// claves: [tiempo, ángulo, elevación, distancia, miraY]
+const fovT = Math.tan(THREE.MathUtils.degToRad(camara.fov / 2));
+let ajuste = 1;
+function encuadre() {
+  camara.aspect = innerWidth / innerHeight; camara.updateProjectionMatrix();
+  render.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+  ajuste = Math.max(1, 0.62 / camara.aspect);       // en vertical, alejar para que quepa a lo ancho
+}
+encuadre(); addEventListener('resize', encuadre);
+const D = d => d * ajuste;
+const claves = [
+  [0.0, 0.00, 0.08, 5.4, -0.70],
+  [6.5, 0.30, 0.12, 4.4, -0.55],
+  [10.5, 0.85, 0.40, 2.4, 0.05],
+  [14.5, 1.35, 0.95, 1.35, 0.25],
+  [18.0, 1.80, 1.00, 0.62, 0.38],
+  [21.5, 2.35, 0.25, 1.15, 0.05],
+  [25.0, 2.85, -0.30, 1.25, -0.55],
+  [29.5, 3.40, 0.50, 3.8, -0.35],
+  [33.0, 3.80, 0.40, 4.5, -0.45],
+];
+const suave = x => x * x * (3 - 2 * x);
+function recorrido(t) {
+  if (t >= claves[claves.length - 1][0]) { const c = claves[claves.length - 1]; return [c[1] + (t - c[0]) * 0.12, c[2], c[3], c[4]]; }
+  let i = 0; while (claves[i + 1][0] < t) i++;
+  const a = claves[i], b = claves[i + 1], s = suave((t - a[0]) / (b[0] - a[0]));
+  return [1, 2, 3, 4].map(j => a[j] + (b[j] - a[j]) * s);
+}
+let libre = false, angY = 0, angX = 0.1, dist = 5, distObj = 5, miraY = -0.5, velY = 0, tocando = false, ultimoToque = -99;
+const punteros = new Map(); let pinchIni = 0, distIni = 0;
+function tomaControl() {
+  if (!libre) { libre = true; distObj = dist; }
+  ultimoToque = reloj; pista.classList.remove('ver');
+}
+render.domElement.addEventListener('pointerdown', e => {
+  punteros.set(e.pointerId, e); tocando = true; tomaControl();
+  if (punteros.size === 2) { const [a, b] = [...punteros.values()]; pinchIni = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); distIni = distObj; }
+});
+addEventListener('pointermove', e => {
+  if (!punteros.has(e.pointerId)) return;
+  const prev = punteros.get(e.pointerId); punteros.set(e.pointerId, e);
+  if (punteros.size === 1) {
+    const dx = e.clientX - prev.clientX, dy = e.clientY - prev.clientY;
+    angY -= dx * 0.008; velY = -dx * 0.008; angX = THREE.MathUtils.clamp(angX + dy * 0.005, -0.6, 1.35);
+  } else if (punteros.size === 2) {
+    const [a, b] = [...punteros.values()]; const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    distObj = THREE.MathUtils.clamp(distIni * pinchIni / d, 0.35, 9);
+  }
+});
+const suelta = e => { punteros.delete(e.pointerId); if (!punteros.size) { tocando = false; ultimoToque = reloj; } };
+addEventListener('pointerup', suelta); addEventListener('pointercancel', suelta);
+addEventListener('wheel', e => { tomaControl(); distObj = THREE.MathUtils.clamp(distObj * (1 + e.deltaY * 0.001), 0.35, 9); }, { passive: true });
+
+// ---------- animación ----------
+let reloj = 0, previo = performance.now(), pistaVista = false;
+function cuadro(ahora) {
+  const dt = modoVideo ? 1 / 30 : Math.min(0.05, (ahora - previo) / 1000); previo = ahora; reloj += dt;
+  matTexto.uniforms.uT.value = reloj; matV.uniforms.uT.value = reloj;
+  matV.uniforms.uA.value = 1 - THREE.MathUtils.smoothstep(reloj, FIN_ARMADO - 3, FIN_ARMADO + 3);
+  imV.visible = matV.uniforms.uA.value > 0.001;
+  const oc = THREE.MathUtils.smoothstep(reloj, 2, FIN_ARMADO);
+  for (const m of matLaminas) m.uniforms.uA.value = oc;
+  // contador
+  let lo = 0, hi = llegadas.length; while (lo < hi) { const md = (lo + hi) >> 1; if (llegadas[md] <= reloj) lo = md + 1; else hi = md; }
+  cuentaEl.textContent = lo.toLocaleString('en-US');
+  // cámara
+  if (!libre) {
+    const [a, x, d, my] = recorrido(reloj);
+    angY = a; angX = x; dist = D(d); miraY = my;
+  } else {
+    if (!tocando) { velY *= 0.94; angY += velY + (reloj - ultimoToque > 3 ? dt * 0.12 : 0); }
+    dist += (distObj - dist) * 0.1;
+    miraY += ((dist < 1.6 ? 0.05 : -0.35) - miraY) * 0.03;
+  }
+  camara.position.set(Math.sin(angY) * Math.cos(angX) * dist, miraY + Math.sin(angX) * dist, Math.cos(angY) * Math.cos(angX) * dist);
+  camara.lookAt(0, miraY, 0);
+  if (!pistaVista && !modoVideo && reloj > 36 && !libre) { pista.classList.add('ver'); pistaVista = true; }
+  composer.render(dt);
+  if (!modoVideo) requestAnimationFrame(cuadro);
+}
+if (!modoVideo) requestAnimationFrame(cuadro);
+window.__rosa = { set t(v) { reloj = v; }, get t() { return reloj; }, cuadro: () => cuadro(0), libre: (a, x, d, my) => { libre = true; angY = a; angX = x; dist = distObj = d; miraY = my; } };
+</script>
+</body>
+</html>
