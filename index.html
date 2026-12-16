@@ -388,27 +388,49 @@ else {
 }
 
 // ---------- música: Ayleen Valentine - into me (YouTube) ----------
+// Suena desde que abre. Si el navegador no deja sonido sin gesto, arranca en silencio
+// y se destapa con el primer toque/tecla/scroll en cualquier parte.
 const CANCION = 'kGQusSdApRI';
-let yt = null, ytListo = false, quierePlay = false, mudo = false;
+let yt = null, ytListo = false, mudo = false, destapado = false;
+function intenta() {
+  if (!ytListo || mudo) return;
+  try { yt.setVolume(85); if (destapado) yt.unMute(); yt.playVideo(); } catch (e) {}
+}
+function destapa() {
+  if (destapado) return; destapado = true;
+  if (ytListo && !mudo) { try { yt.unMute(); yt.setVolume(85); yt.playVideo(); } catch (e) {} }
+  quitaEscuchas();
+}
+const GESTOS = ['pointerdown', 'touchstart', 'touchend', 'click', 'keydown', 'wheel'];
+function quitaEscuchas() { GESTOS.forEach(g => removeEventListener(g, destapa, true)); }
 if (!modoVideo) {
+  GESTOS.forEach(g => addEventListener(g, destapa, { capture: true, passive: true }));
   window.onYouTubeIframeAPIReady = () => {
     yt = new YT.Player('ytp', {
       videoId: CANCION, width: 200, height: 120,
-      playerVars: { autoplay: 0, controls: 0, playsinline: 1, loop: 1, playlist: CANCION, rel: 0, disablekb: 1 },
+      playerVars: { autoplay: 1, controls: 0, playsinline: 1, loop: 1, playlist: CANCION, rel: 0, disablekb: 1 },
       events: {
-        onReady: () => { ytListo = true; yt.setVolume(85); if (quierePlay) yt.playVideo(); },
+        onReady: () => {
+          ytListo = true; yt.setVolume(85);
+          try { yt.unMute(); yt.playVideo(); } catch (e) {}           // 1) con sonido
+          setTimeout(() => {                                           // 2) si lo bloquearon: en silencio
+            if (!destapado && yt.getPlayerState() !== 1) { try { yt.mute(); yt.playVideo(); } catch (e) {} }
+            else if (yt.getPlayerState() === 1 && !yt.isMuted()) { destapado = true; quitaEscuchas(); }
+          }, 1200);
+        },
         onStateChange: e => { if (e.data === 0) { yt.seekTo(0); yt.playVideo(); } },
       },
     });
   };
   const js = document.createElement('script'); js.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(js);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) intenta(); });
 }
 function empieza() {
   if (empezado) return; empezado = true;
   letras.forEach(sp => sp.classList.add('ve'));
   toca.classList.add('fuera'); dedica.classList.add('arriba');
   setTimeout(() => son.classList.add('ver'), 2500);
-  quierePlay = true; if (ytListo) { try { yt.unMute(); yt.playVideo(); } catch (e) {} }
+  destapa(); intenta();
   previo = performance.now();
 }
 toca.addEventListener('click', empieza);
